@@ -1,0 +1,2 @@
+/home/blackflag/WarGames/bin/Release/net10.0/win-x64/publish/WarGames.pdb
+/home/blackflag/WarGames/bin/Release/net10.0/win-x64/publish/WarGames.exe

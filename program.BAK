@@ -1,0 +1,574 @@
+using System.Numerics;
+using System.Text;
+using Raylib_cs;
+
+Raylib.SetConfigFlags(ConfigFlags.ResizableWindow);
+Raylib.InitWindow(1200, 700, "WOPR // IMSAI 8080");
+Raylib.SetExitKey(KeyboardKey.Null);
+Raylib.SetTargetFPS(60);
+
+// P31 green phosphor palette for the IMSAI terminal screens
+var imsaiBlack = new Color(2, 9, 4, 255);
+var imsaiGreen = new Color(75, 255, 115, 255);
+var imsaiDim = new Color(28, 130, 52, 255);
+var imsaiScanline = new Color(0, 0, 0, 58);
+
+// NORAD vector display palette for the map screen
+var crtBlack = new Color(3, 8, 12, 255);
+var cyanGlow = new Color(65, 225, 255, 255);
+var cyanDim = new Color(25, 110, 145, 255);
+var alertRed = new Color(255, 75, 65, 255);
+
+string[] games =
+[
+    "FALKEN'S MAZE",
+    "BLACK JACK",
+    "GIN RUMMY",
+    "HEARTS",
+    "BRIDGE",
+    "CHECKERS",
+    "CHESS",
+    "POKER",
+    "FIGHTER COMBAT",
+    "GUERRILLA ENGAGEMENT",
+    "DESERT WARFARE",
+    "AIR-TO-GROUND ACTIONS",
+    "THEATERWIDE TACTICAL WARFARE",
+    "THEATERWIDE BIOTOXIC AND CHEMICAL WARFARE",
+    "TIC-TAC-TOE",
+    "GLOBAL THERMONUCLEAR WAR"
+];
+
+Vector2[] northAmerica =
+[
+    new(150, 210), new(235, 175), new(330, 185), new(375, 235),
+    new(340, 305), new(285, 345), new(255, 395), new(215, 340),
+    new(185, 275), new(150, 210)
+];
+
+Vector2[] eurasia =
+[
+    new(640, 215), new(740, 170), new(900, 165), new(1045, 200),
+    new(1020, 285), new(930, 330), new(825, 315), new(735, 355),
+    new(665, 300), new(640, 215)
+];
+
+var usSite = new Vector2(245, 265);
+var ussrSite = new Vector2(790, 225);
+var peak = new Vector2(520, 70);
+
+var state = ScreenState.Logon;
+var playerSide = SideChoice.UnitedStates;
+var input = new StringBuilder();
+string statusMessage = "";
+double stateEnteredAt = Raylib.GetTime();
+float progress = 0f;
+
+// Tic-Tac-Toe state (' ' empty, 'X' player or WOPR-1, 'O' Joshua)
+char[] board = Enumerable.Repeat(' ', 9).ToArray();
+bool joshuaTurn = false;
+double nextMoveAt = 0;
+string tttResult = "";
+bool zeroPlayerMode = false;
+char autoTurn = 'X';
+int simCount = 0;
+const int maxSims = 14;
+
+while (!Raylib.WindowShouldClose())
+{
+    float dt = Raylib.GetFrameTime();
+    bool cursorOn = ((int)(Raylib.GetTime() * 2) % 2) == 0;
+
+    if (state is ScreenState.Logon or ScreenState.GamesMenu or ScreenState.SideSelect)
+    {
+        ReadTypedText(input);
+
+        if (state == ScreenState.SideSelect && Raylib.IsKeyPressed(KeyboardKey.Escape))
+        {
+            input.Clear();
+            state = ScreenState.GamesMenu;
+            stateEnteredAt = Raylib.GetTime();
+            statusMessage = "GREETINGS PROFESSOR FALKEN.";
+        }
+        else if (Raylib.IsKeyPressed(KeyboardKey.Enter))
+        {
+            string cmd = input.ToString().Trim().ToUpperInvariant();
+            input.Clear();
+
+            if (state == ScreenState.Logon)
+            {
+                if (cmd == "JOSHUA")
+                {
+                    state = ScreenState.GamesMenu;
+                    stateEnteredAt = Raylib.GetTime();
+                    statusMessage = "GREETINGS PROFESSOR FALKEN.";
+                }
+                else if (cmd == "HELP LOGON")
+                {
+                    statusMessage = "HELP NOT AVAILABLE";
+                }
+                else if (cmd.Length > 0)
+                {
+                    statusMessage = "IDENTIFICATION NOT RECOGNIZED BY SYSTEM -- CONNECTION TERMINATED";
+                }
+            }
+            else if (state == ScreenState.GamesMenu)
+            {
+                if (cmd == "GLOBAL THERMONUCLEAR WAR")
+                {
+                    state = ScreenState.SideSelect;
+                    stateEnteredAt = Raylib.GetTime();
+                    statusMessage = "";
+                }
+                else if (cmd is "TIC-TAC-TOE" or "TIC TAC TOE")
+                {
+                    zeroPlayerMode = false;
+                    ResetTicTacToe(board, out joshuaTurn, out nextMoveAt, out tttResult, out autoTurn, out simCount);
+                    state = ScreenState.TicTacToe;
+                    stateEnteredAt = Raylib.GetTime();
+                }
+                else if (cmd == "LIST GAMES")
+                {
+                    stateEnteredAt = Raylib.GetTime();
+                    statusMessage = "GAMES:";
+                }
+                else if (games.Contains(cmd))
+                {
+                    statusMessage = $"{cmd} IS OFFLINE. TRY TIC-TAC-TOE OR GLOBAL THERMONUCLEAR WAR.";
+                }
+                else if (cmd.Length > 0)
+                {
+                    statusMessage = "GAME NOT FOUND. TYPE THE EXACT TITLE FROM THE LIST.";
+                }
+            }
+            else if (state == ScreenState.SideSelect)
+            {
+                if (cmd is "1" or "UNITED STATES" or "US" or "USA")
+                {
+                    playerSide = SideChoice.UnitedStates;
+                    state = ScreenState.WarMap;
+                    progress = 0f;
+                    statusMessage = "";
+                }
+                else if (cmd is "2" or "SOVIET UNION" or "USSR")
+                {
+                    playerSide = SideChoice.SovietUnion;
+                    state = ScreenState.WarMap;
+                    progress = 0f;
+                    statusMessage = "";
+                }
+                else if (cmd.Length > 0)
+                {
+                    statusMessage = "PLEASE CHOOSE ONE: 1. UNITED STATES  OR  2. SOVIET UNION";
+                }
+            }
+        }
+    }
+    else if (state == ScreenState.TicTacToe)
+    {
+        if (Raylib.IsKeyPressed(KeyboardKey.Escape))
+        {
+            state = ScreenState.GamesMenu;
+            stateEnteredAt = Raylib.GetTime();
+            statusMessage = "GREETINGS PROFESSOR FALKEN.";
+        }
+        else if (Raylib.IsKeyPressed(KeyboardKey.R))
+        {
+            zeroPlayerMode = false;
+            ResetTicTacToe(board, out joshuaTurn, out nextMoveAt, out tttResult, out autoTurn, out simCount);
+        }
+        else if (Raylib.IsKeyPressed(KeyboardKey.Zero) || Raylib.IsKeyPressed(KeyboardKey.Kp0) || Raylib.IsKeyPressed(KeyboardKey.Z))
+        {
+            zeroPlayerMode = true;
+            ResetTicTacToe(board, out joshuaTurn, out nextMoveAt, out tttResult, out autoTurn, out simCount);
+            nextMoveAt = Raylib.GetTime() + 0.32;
+        }
+        else if (zeroPlayerMode)
+        {
+            if (simCount < maxSims && Raylib.GetTime() >= nextMoveAt)
+            {
+                double stepDelay = Math.Max(0.03, 0.30 - (simCount * 0.022));
+
+                if (tttResult.Length > 0)
+                {
+                    simCount++;
+                    if (simCount >= maxSims)
+                    {
+                        tttResult = "A STRANGE GAME. THE ONLY WINNING MOVE IS NOT TO PLAY.";
+                    }
+                    else
+                    {
+                        Array.Fill(board, ' ');
+                        autoTurn = (simCount % 2 == 0) ? 'X' : 'O';
+                        tttResult = "";
+                        nextMoveAt = Raylib.GetTime() + stepDelay;
+                    }
+                }
+                else
+                {
+                    bool isEmpty = !board.Any(c => c != ' ');
+                    int move = isEmpty
+                        ? Random.Shared.Next(0, 9)
+                        : FindBestMove(board, autoTurn);
+
+                    if (move >= 0)
+                        board[move] = autoTurn;
+
+                    autoTurn = autoTurn == 'X' ? 'O' : 'X';
+                    string eval = EvaluateTicTacToeStatus(board);
+                    if (eval.Length > 0)
+                    {
+                        tttResult = eval;
+                        nextMoveAt = Raylib.GetTime() + (stepDelay * 1.8);
+                    }
+                    else
+                    {
+                        nextMoveAt = Raylib.GetTime() + stepDelay;
+                    }
+                }
+            }
+        }
+        else if (tttResult.Length == 0)
+        {
+            if (!joshuaTurn)
+            {
+                int pressed = ReadBoardCellKey();
+                if (pressed >= 0 && board[pressed] == ' ')
+                {
+                    board[pressed] = 'X';
+                    tttResult = EvaluateTicTacToeStatus(board);
+                    if (tttResult.Length == 0)
+                    {
+                        joshuaTurn = true;
+                        nextMoveAt = Raylib.GetTime() + 0.45;
+                    }
+                }
+            }
+            else if (Raylib.GetTime() >= nextMoveAt)
+            {
+                int best = FindBestMove(board, 'O');
+                if (best >= 0)
+                    board[best] = 'O';
+
+                tttResult = EvaluateTicTacToeStatus(board);
+                joshuaTurn = false;
+            }
+        }
+    }
+    else
+    {
+        progress = Math.Min(1f, progress + dt * 0.28f);
+
+        if (Raylib.IsKeyPressed(KeyboardKey.Space))
+            progress = 0f;
+
+        if (Raylib.IsKeyPressed(KeyboardKey.Escape))
+        {
+            state = ScreenState.GamesMenu;
+            stateEnteredAt = Raylib.GetTime();
+            statusMessage = "GREETINGS PROFESSOR FALKEN.";
+        }
+    }
+
+    Raylib.BeginDrawing();
+
+    if (state == ScreenState.Logon)
+    {
+        Raylib.ClearBackground(imsaiBlack);
+        DrawTerminalText("LOGON:", 48, 56, 26, imsaiGreen, imsaiDim);
+        DrawTerminalText($"{input}{(cursorOn ? "_" : "")}", 168, 56, 26, imsaiGreen, imsaiDim);
+
+        if (statusMessage.Length > 0)
+            Raylib.DrawText(statusMessage, 48, 112, 20, imsaiDim);
+
+        Raylib.DrawText("HINT: TYPE JOSHUA (OR HELP LOGON) AND PRESS ENTER", 48, 645, 16, imsaiDim);
+        DrawScanlines(imsaiScanline);
+    }
+    else if (state == ScreenState.GamesMenu)
+    {
+        Raylib.ClearBackground(imsaiBlack);
+        double elapsed = Raylib.GetTime() - stateEnteredAt;
+        int visibleGames = Math.Min(games.Length, (int)(elapsed * 18));
+
+        DrawTerminalText(statusMessage, 48, 34, 22, imsaiGreen, imsaiDim);
+        Raylib.DrawText("GAMES:", 48, 72, 20, imsaiDim);
+
+        for (int i = 0; i < visibleGames; i++)
+        {
+            bool playable = games[i] is "TIC-TAC-TOE" or "GLOBAL THERMONUCLEAR WAR";
+            if (playable)
+                DrawTerminalText(games[i], 68, 104 + (i * 27), 20, imsaiGreen, imsaiDim);
+            else
+                Raylib.DrawText(games[i], 68, 104 + (i * 27), 20, imsaiDim);
+        }
+
+        DrawTerminalText($"> {input}{(cursorOn ? "_" : "")}", 48, 588, 24, imsaiGreen, imsaiDim);
+        Raylib.DrawText("TYPE TIC-TAC-TOE OR GLOBAL THERMONUCLEAR WAR", 48, 638, 16, imsaiDim);
+        DrawScanlines(imsaiScanline);
+    }
+    else if (state == ScreenState.SideSelect)
+    {
+        Raylib.ClearBackground(imsaiBlack);
+        DrawTerminalText("WHICH SIDE DO YOU WANT?", 48, 84, 26, imsaiGreen, imsaiDim);
+        DrawTerminalText("  1. UNITED STATES", 48, 152, 24, imsaiGreen, imsaiDim);
+        DrawTerminalText("  2. SOVIET UNION", 48, 198, 24, imsaiGreen, imsaiDim);
+
+        if (statusMessage.Length > 0)
+            Raylib.DrawText(statusMessage, 48, 264, 20, imsaiDim);
+
+        DrawTerminalText($"PLEASE CHOOSE ONE: {input}{(cursorOn ? "_" : "")}", 48, 326, 24, imsaiGreen, imsaiDim);
+        Raylib.DrawText("TYPE 1, 2, UNITED STATES, OR SOVIET UNION    [ESC] GAME LIST", 48, 645, 16, imsaiDim);
+        DrawScanlines(imsaiScanline);
+    }
+    else if (state == ScreenState.TicTacToe)
+    {
+        Raylib.ClearBackground(imsaiBlack);
+        string header = zeroPlayerMode
+            ? $"TIC-TAC-TOE // ZERO PLAYERS (SIMULATION {Math.Min(simCount + 1, maxSims)}/{maxSims})"
+            : "TIC-TAC-TOE // ONE PLAYER (X) VS JOSHUA (O)";
+        DrawTerminalText(header, 48, 46, 24, imsaiGreen, imsaiDim);
+
+        int originX = 435;
+        int originY = 155;
+        int cell = 110;
+
+        for (int i = 1; i <= 2; i++)
+        {
+            Raylib.DrawLineEx(
+                new Vector2(originX + (i * cell), originY),
+                new Vector2(originX + (i * cell), originY + (3 * cell)),
+                3f,
+                imsaiGreen);
+            Raylib.DrawLineEx(
+                new Vector2(originX, originY + (i * cell)),
+                new Vector2(originX + (3 * cell), originY + (i * cell)),
+                3f,
+                imsaiGreen);
+        }
+
+        for (int idx = 0; idx < 9; idx++)
+        {
+            int col = idx % 3;
+            int row = idx / 3;
+            int cx = originX + (col * cell);
+            int cy = originY + (row * cell);
+
+            if (board[idx] == ' ')
+                Raylib.DrawText($"{idx + 1}", cx + 10, cy + 8, 18, imsaiDim);
+            else
+                DrawTerminalText($"{board[idx]}", cx + 34, cy + 26, 58, imsaiGreen, imsaiDim);
+        }
+
+        string footer = tttResult.Length > 0
+            ? tttResult
+            : zeroPlayerMode
+                ? "WOPR SELF-PLAY IN PROGRESS..."
+                : joshuaTurn ? "JOSHUA IS COMPUTING..." : $"YOUR MOVE (PRESS 1-9){(cursorOn ? "_" : "")}";
+
+        DrawTerminalText(footer, 48, 555, 24, imsaiGreen, imsaiDim);
+        Raylib.DrawText("[1-9] PLACE X    [0] ZERO PLAYERS    [R] 1-PLAYER RESET    [ESC] GAME LIST", 48, 645, 16, imsaiDim);
+        DrawScanlines(imsaiScanline);
+    }
+    else
+    {
+        Raylib.ClearBackground(crtBlack);
+
+        for (int x = 0; x < 1200; x += 60)
+            Raylib.DrawLine(x, 0, x, 700, new Color(10, 32, 44, 255));
+        for (int y = 0; y < 700; y += 60)
+            Raylib.DrawLine(0, y, 1200, y, new Color(10, 32, 44, 255));
+
+        DrawVectorLoop(northAmerica, cyanGlow, cyanDim);
+        DrawVectorLoop(eurasia, cyanGlow, cyanDim);
+
+        Vector2 launch = playerSide == SideChoice.UnitedStates ? usSite : ussrSite;
+        Vector2 target = playerSide == SideChoice.UnitedStates ? ussrSite : usSite;
+        string sideLabel = playerSide == SideChoice.UnitedStates ? "UNITED STATES" : "SOVIET UNION";
+
+        DrawArc(launch, peak, target, progress, alertRed);
+
+        Raylib.DrawCircleLines((int)launch.X, (int)launch.Y, 6, cyanGlow);
+        Raylib.DrawCircleLines((int)target.X, (int)target.Y, 6, alertRed);
+
+        if (progress >= 1f)
+        {
+            float pulse = 10f + (float)Math.Sin(Raylib.GetTime() * 8) * 4f;
+            Raylib.DrawCircleLines((int)target.X, (int)target.Y, pulse, alertRed);
+        }
+
+        Raylib.DrawText($"SIDE: {sideLabel} // FIRST STRIKE ACTIVE", 42, 615, 26, cyanGlow);
+        Raylib.DrawText("[SPACE] RELAUNCH ICBM    [ESC] RETURN TO GAME LIST", 42, 655, 16, cyanDim);
+    }
+
+    Raylib.EndDrawing();
+}
+
+Raylib.CloseWindow();
+
+static void ResetTicTacToe(
+    char[] board,
+    out bool joshuaTurn,
+    out double nextMoveAt,
+    out string result,
+    out char autoTurn,
+    out int simCount)
+{
+    Array.Fill(board, ' ');
+    joshuaTurn = false;
+    nextMoveAt = 0;
+    result = "";
+    autoTurn = 'X';
+    simCount = 0;
+}
+
+static int ReadBoardCellKey()
+{
+    for (int i = 0; i < 9; i++)
+    {
+        if (Raylib.IsKeyPressed(KeyboardKey.One + i) || Raylib.IsKeyPressed(KeyboardKey.Kp1 + i))
+            return i;
+    }
+    return -1;
+}
+
+static char CheckWinner(char[] b)
+{
+    int[][] lines =
+    [
+        [0, 1, 2], [3, 4, 5], [6, 7, 8],
+        [0, 3, 6], [1, 4, 7], [2, 5, 8],
+        [0, 4, 8], [2, 4, 6]
+    ];
+
+    foreach (int[] line in lines)
+    {
+        char c = b[line[0]];
+        if (c != ' ' && c == b[line[1]] && c == b[line[2]])
+            return c;
+    }
+
+    return ' ';
+}
+
+static string EvaluateTicTacToeStatus(char[] b)
+{
+    char w = CheckWinner(b);
+    if (w == 'X') return "WINNER: X";
+    if (w == 'O') return "WINNER: O";
+    if (!b.Contains(' ')) return "WINNER: NONE";
+    return "";
+}
+
+static int FindBestMove(char[] b, char aiMark)
+{
+    char opponent = aiMark == 'X' ? 'O' : 'X';
+    int bestScore = int.MinValue;
+    int bestMove = -1;
+
+    for (int i = 0; i < 9; i++)
+    {
+        if (b[i] != ' ') continue;
+        b[i] = aiMark;
+        int score = Minimax(b, aiMark, opponent, isMaximizing: false, depth: 0);
+        b[i] = ' ';
+
+        if (score > bestScore)
+        {
+            bestScore = score;
+            bestMove = i;
+        }
+    }
+
+    return bestMove;
+}
+
+static int Minimax(char[] b, char aiMark, char opponent, bool isMaximizing, int depth)
+{
+    char w = CheckWinner(b);
+    if (w == aiMark) return 10 - depth;
+    if (w == opponent) return depth - 10;
+    if (!b.Contains(' ')) return 0;
+
+    int best = isMaximizing ? int.MinValue : int.MaxValue;
+
+    for (int i = 0; i < 9; i++)
+    {
+        if (b[i] != ' ') continue;
+        b[i] = isMaximizing ? aiMark : opponent;
+        int score = Minimax(b, aiMark, opponent, !isMaximizing, depth + 1);
+        b[i] = ' ';
+        best = isMaximizing ? Math.Max(best, score) : Math.Min(best, score);
+    }
+
+    return best;
+}
+
+static void DrawTerminalText(string text, int x, int y, int size, Color core, Color glow)
+{
+    var halo = new Color(glow.R, glow.G, glow.B, (byte)110);
+    Raylib.DrawText(text, x - 1, y, size, halo);
+    Raylib.DrawText(text, x + 1, y, size, halo);
+    Raylib.DrawText(text, x, y - 1, size, halo);
+    Raylib.DrawText(text, x, y + 1, size, halo);
+    Raylib.DrawText(text, x, y, size, core);
+}
+
+static void DrawScanlines(Color scanline)
+{
+    for (int y = 0; y < 700; y += 3)
+        Raylib.DrawLine(0, y, 1200, y, scanline);
+}
+
+static void ReadTypedText(StringBuilder buffer)
+{
+    int key = Raylib.GetCharPressed();
+    while (key > 0)
+    {
+        if (key >= 32 && key <= 125 && buffer.Length < 48)
+            buffer.Append((char)key);
+        key = Raylib.GetCharPressed();
+    }
+
+    if (Raylib.IsKeyPressed(KeyboardKey.Backspace) && buffer.Length > 0)
+        buffer.Remove(buffer.Length - 1, 1);
+}
+
+static void DrawVectorLoop(Vector2[] pts, Color core, Color halo)
+{
+    for (int i = 0; i < pts.Length - 1; i++)
+    {
+        Raylib.DrawLineEx(pts[i], pts[i + 1], 5f, new Color(halo.R, halo.G, halo.B, (byte)85));
+        Raylib.DrawLineEx(pts[i], pts[i + 1], 1.8f, core);
+    }
+}
+
+static void DrawArc(Vector2 a, Vector2 b, Vector2 c, float tMax, Color color)
+{
+    const int steps = 60;
+    int activeSteps = (int)(steps * tMax);
+    Vector2 prev = a;
+
+    for (int i = 1; i <= activeSteps; i++)
+    {
+        float t = i / (float)steps;
+        float u = 1f - t;
+        Vector2 p = (u * u * a) + (2f * u * t * b) + (t * t * c);
+        Raylib.DrawLineEx(prev, p, 2f, color);
+        prev = p;
+    }
+}
+
+enum ScreenState
+{
+    Logon,
+    GamesMenu,
+    SideSelect,
+    TicTacToe,
+    WarMap
+}
+
+enum SideChoice
+{
+    UnitedStates,
+    SovietUnion
+}
